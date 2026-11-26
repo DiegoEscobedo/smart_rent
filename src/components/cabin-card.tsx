@@ -29,7 +29,7 @@ export function CabinPhoto({
   }
   const scene = SCENE_ORDER[(cabin.sortOrder + index + SCENE_ORDER.length - 1) % SCENE_ORDER.length];
   return (
-    <div className={`relative overflow-hidden ${className}`} role="img" aria-label={`Ilustración de ${cabin.name}`}>
+    <div className={`scene-static relative overflow-hidden ${className}`} role="img" aria-label={`Ilustración de ${cabin.name}`}>
       <ForestScene scene={scene} animated={animated} className="absolute inset-0 h-full w-full transition duration-700 group-hover:scale-110" />
     </div>
   );

@@ -31,7 +31,7 @@ export function SiteHeader() {
   return (
     <>
       <DemoBanner />
-      <header className="sticky top-0 z-30 border-b border-line/70 bg-cream/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-line/70 bg-cream md:bg-cream/90 md:backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-4 py-3">
           <Link href="/" className="flex items-center gap-2 text-pine">
             <TreeIcon />

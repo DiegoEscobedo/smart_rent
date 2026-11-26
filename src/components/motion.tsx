@@ -72,6 +72,11 @@ export function ParallaxHero({ children, className = "" }: { children: ReactNode
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
+    // Sólo con mouse: en pantallas táctiles el scroll va en otro hilo y mover
+    // capas desde JavaScript se ve "trabado" detrás del dedo.
+    const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (!finePointer || reducedMotion) return;
     let mx = 0;
     let raf = 0;
     const update = () => {

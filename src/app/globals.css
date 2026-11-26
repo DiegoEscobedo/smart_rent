@@ -161,6 +161,17 @@ body {
   animation: gradient-pan 14s ease infinite;
 }
 
+/* Pantallas táctiles: sin parallax ni animaciones internas de las ilustraciones
+   de las tarjetas (repintan el SVG en cada cuadro y compiten con el scroll). */
+@media (hover: none), (pointer: coarse) {
+  .parallax-far, .parallax-mid, .parallax-near, .hero-copy { transform: none; transition: none; opacity: 1; }
+  .scene-static .animate-twinkle,
+  .scene-static .animate-clouds,
+  .scene-static .animate-sun,
+  .scene-static .animate-smoke circle,
+  .scene-static .animate-flicker { animation: none; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
   [data-reveal] { opacity: 1 !important; transform: none !important; filter: none !important; }

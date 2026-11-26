@@ -48,7 +48,7 @@ export default function HomePage() {
           <p className="hero-line text-sm font-semibold tracking-[0.3em] text-cream/80 uppercase" style={{ animationDelay: "0.1s" }}>
             Estado de México · CDMX
           </p>
-          <h1 className="font-display mt-4 max-w-4xl text-5xl leading-[1.05] font-semibold sm:text-7xl">
+          <h1 className="font-display mt-4 max-w-4xl text-[2.6rem] leading-[1.05] font-semibold sm:text-7xl">
             <span className="hero-line" style={{ animationDelay: "0.25s" }}>Tu escapada</span>{" "}
             <span className="hero-line" style={{ animationDelay: "0.4s" }}>al bosque,</span>{" "}
             <span className="hero-line text-shine" style={{ animationDelay: "0.55s" }}>a menos de 2 horas</span>
@@ -70,7 +70,7 @@ export default function HomePage() {
             </a>
           </div>
         </div>
-        <a href="#cabanas" className="absolute bottom-8 left-1/2 -translate-x-1/2 animate-bounce text-cream/80" aria-label="Bajar">
+        <a href="#cabanas" className="absolute bottom-8 left-1/2 hidden -translate-x-1/2 animate-bounce text-cream/80 sm:block" aria-label="Bajar">
           <svg viewBox="0 0 24 24" className="h-8 w-8" fill="none" stroke="currentColor" strokeWidth={2}>
             <path d="M6 9l6 6 6-6" />
           </svg>
