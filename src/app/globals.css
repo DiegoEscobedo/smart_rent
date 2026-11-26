@@ -119,12 +119,12 @@ body {
 
 /* Aparición al hacer scroll */
 [data-reveal] { transition: opacity 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), transform 0.9s cubic-bezier(0.2, 0.8, 0.2, 1), filter 0.9s; }
-[data-reveal][data-shown="false"] { opacity: 0; }
-[data-reveal="up"][data-shown="false"] { transform: translateY(48px); }
-[data-reveal="left"][data-shown="false"] { transform: translateX(-60px); }
-[data-reveal="right"][data-shown="false"] { transform: translateX(60px); }
-[data-reveal="zoom"][data-shown="false"] { transform: scale(0.88); }
-[data-reveal="blur"][data-shown="false"] { filter: blur(12px); transform: translateY(20px); }
+.reveal-on [data-reveal][data-shown="false"] { opacity: 0; }
+.reveal-on [data-reveal="up"][data-shown="false"] { transform: translateY(48px); }
+.reveal-on [data-reveal="left"][data-shown="false"] { transform: translateX(-60px); }
+.reveal-on [data-reveal="right"][data-shown="false"] { transform: translateX(60px); }
+.reveal-on [data-reveal="zoom"][data-shown="false"] { transform: scale(0.88); }
+.reveal-on [data-reveal="blur"][data-shown="false"] { filter: blur(12px); transform: translateY(20px); }
 
 /* Tarjeta 3D */
 .tilt {

@@ -32,7 +32,17 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="es-MX" className={`${geistSans.variable} ${fraunces.variable} h-full antialiased`}>
+    <html lang="es-MX" className={`${geistSans.variable} ${fraunces.variable} h-full antialiased`} suppressHydrationWarning>
+      <head>
+        {/* Activa las animaciones de aparición sólo si el JavaScript llega a cargar.
+            Si no carga en 2.5 s, todo el contenido se muestra sin animar. */}
+        <script
+          dangerouslySetInnerHTML={{
+            __html:
+              "document.documentElement.classList.add('reveal-on');setTimeout(function(){if(!window.__revealReady)document.documentElement.classList.remove('reveal-on')},2500)",
+          }}
+        />
+      </head>
       <body className="flex min-h-full flex-col font-sans">{children}</body>
     </html>
   );
