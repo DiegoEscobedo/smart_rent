@@ -18,6 +18,25 @@ export class UnavailableError extends Error {
   }
 }
 
+/** El mismo teléfono ya tiene demasiados apartados sin pagar. */
+export class TooManyHoldsError extends Error {
+  constructor() {
+    super("TOO_MANY_HOLDS");
+    this.name = "TooManyHoldsError";
+  }
+}
+
+/** Máximo de apartados activos (sin pagar) por teléfono. Igual que en SQL. */
+export const MAX_HOLDS_PER_PHONE = 2;
+
+export type AuditEntry = {
+  actor: string;
+  action: string;
+  target?: string | null;
+  ipHash?: string | null;
+  details?: Record<string, unknown>;
+};
+
 export type CabinInput = Omit<Cabin, "id">;
 export type SeasonalRateInput = Omit<SeasonalRate, "id">;
 export type BlockInput = Omit<BlockedDate, "id">;
@@ -53,13 +72,24 @@ export interface Repo {
   getBookingByCode(code: string): Promise<Booking | null>;
   getBookingById(id: string): Promise<Booking | null>;
   listBookings(filter?: BookingFilter): Promise<Booking[]>;
+  /** `amountPaid` no se edita aquí: siempre es la suma de pagos aprobados (ver recordPayment). */
   updateBooking(
     id: string,
-    patch: Partial<Pick<Booking, "status" | "amountPaid" | "notes" | "needsAttention" | "holdExpiresAt">>,
+    patch: Partial<Pick<Booking, "status" | "notes" | "needsAttention" | "holdExpiresAt">>,
   ): Promise<Booking>;
 
-  // Pagos (idempotente por provider + providerPaymentId). Devuelve si ya existía con ese estado.
-  upsertPayment(payment: PaymentRecord): Promise<{ alreadyProcessed: boolean }>;
+  /**
+   * Registra o actualiza un pago de forma atómica e idempotente (por provider +
+   * providerPaymentId) y recalcula `amountPaid` como la suma de pagos aprobados.
+   * `changed` es false si ese pago ya estaba registrado con el mismo estado.
+   */
+  recordPayment(payment: PaymentRecord): Promise<{ changed: boolean; amountPaid: number }>;
+
+  // Seguridad
+  /** Cuenta un intento; devuelve false si se superó el límite en la ventana. */
+  hitRateLimit(key: string, limit: number, windowSeconds: number): Promise<boolean>;
+  audit(entry: AuditEntry): Promise<void>;
+  listAudit(limit?: number): Promise<Array<AuditEntry & { at: string }>>;
 
   // WhatsApp
   getWhatsAppSession(phone: string): Promise<WhatsAppSession | null>;

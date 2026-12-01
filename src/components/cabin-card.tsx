@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { formatMXN } from "@/lib/format";
+import { isOptimizableImage } from "@/lib/image-hosts";
 import type { Cabin } from "@/lib/types";
 import { ForestScene, SCENE_ORDER } from "./forest-scene";
 import { Tilt } from "./motion";
@@ -23,7 +24,13 @@ export function CabinPhoto({
   if (src) {
     return (
       <div className={`relative overflow-hidden bg-line ${className}`}>
-        <Image src={src} alt={cabin.name} fill sizes="(max-width: 768px) 100vw, 50vw" className="object-cover" priority={priority} />
+        {isOptimizableImage(src) ? (
+          <Image src={src} alt={cabin.name} fill sizes="(max-width: 768px) 100vw, 50vw" className="object-cover" priority={priority} />
+        ) : (
+          // Host no autorizado para optimizar: el navegador la carga directo de su origen.
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={src} alt={cabin.name} className="absolute inset-0 h-full w-full object-cover" loading={priority ? "eager" : "lazy"} referrerPolicy="no-referrer" />
+        )}
       </div>
     );
   }

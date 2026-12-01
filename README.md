@@ -11,6 +11,12 @@ Sitio de reservas directas para cabañas propias: atrae clientes, automatiza cot
 - **Panel de administración** (`/admin`): resumen, reservas (confirmar, cancelar, registrar pagos), cabañas (precios, fotos, temporadas, fechas bloqueadas) y contactos de WhatsApp.
 - **SEO**: metadatos, sitemap, robots y datos estructurados (schema.org) para Google.
 
+## Documentación
+
+- [Arquitectura](docs/ARQUITECTURA.md): componentes, base de datos, flujos y decisiones técnicas.
+- [Seguridad](docs/SEGURIDAD.md): modelo de amenazas, controles, auditoría de 15 pruebas y lista de verificación para producción.
+- [Plan de implementación](docs/PLAN.md): fases, entregables y criterios de aceptación.
+
 ## Probarlo en 1 minuto (modo demo)
 
 Sin configurar nada, la app usa datos de ejemplo en memoria (se borran al reiniciar):
@@ -20,7 +26,7 @@ npm install
 npm run dev
 ```
 
-Abre http://localhost:3000. El panel está en http://localhost:3000/admin (en modo demo no pide contraseña) y el pago se simula con un botón.
+Abre http://localhost:3000. El panel está en http://localhost:3000/admin y el pago se simula con un botón. En desarrollo local el panel demo no pide contraseña; **publicado (Vercel, `npm start`) exige `DEMO_ADMIN_PASSWORD`** y sin ella queda cerrado.
 
 ## Stack
 
@@ -51,8 +57,8 @@ supabase/seed.sql        Cabañas de ejemplo
 ### 1. Supabase
 
 1. Crea un proyecto en Supabase.
-2. En **SQL Editor** ejecuta `supabase/migrations/20261126000000_init.sql` y, si quieres, `supabase/seed.sql`.
-3. En **Authentication → Users** crea tu usuario administrador y luego ejecuta:
+2. Aplica **todas** las migraciones de `supabase/migrations/` en orden (con Supabase CLI: `supabase db push`, o pegándolas en el SQL Editor) y, si quieres, `supabase/seed.sql`.
+3. En **Authentication → Providers → Email** desactiva el registro público ("Allow new users to sign up"). En **Authentication → Users** crea tu usuario administrador (activa MFA) y luego ejecuta:
    ```sql
    insert into public.admins (user_id) select id from auth.users where email = 'tu@correo.com';
    ```
@@ -82,7 +88,7 @@ La forma más simple es [Vercel](https://vercel.com): importa el repositorio, pe
 | --- | --- |
 | `npm run dev` | Servidor de desarrollo |
 | `npm run build` / `npm start` | Compilar y correr en producción |
-| `npm test` | Pruebas (precios, fechas, bot, firmas) |
+| `npm test` | Pruebas (precios, fechas, bot, firmas, seguridad y base de datos con RLS) |
 | `npm run lint` / `npm run typecheck` | Revisión de código |
 
 ## Siguientes pasos sugeridos

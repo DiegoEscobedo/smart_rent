@@ -1,24 +1,36 @@
 import { after } from "next/server";
-import { applyApprovedPayment, extendHoldForPendingPayment } from "@/lib/bookings";
-import { mercadoPago } from "@/lib/config";
+import { extendHoldForPendingPayment, registerPayment } from "@/lib/bookings";
+import { isProduction, mercadoPago } from "@/lib/config";
 import { repo } from "@/lib/data";
 import { formatDateShort } from "@/lib/dates";
 import { formatMXN } from "@/lib/format";
+import { log } from "@/lib/log";
 import { getPayment, verifyWebhookSignature } from "@/lib/payments/mercadopago";
 import { notifyOwner } from "@/lib/whatsapp/client";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Notificaciones de Mercado Pago (Webhooks). Configura la URL
  * `https://TU-DOMINIO/api/webhooks/mercadopago` con el evento "Pagos".
+ *
+ * Defensa en dos capas:
+ *  1. Firma `x-signature` (HMAC con la clave secreta del webhook). Obligatoria en producción.
+ *  2. Nunca se confía en el cuerpo: el pago se consulta directamente a la API de
+ *     Mercado Pago con nuestro token, y se registra de forma idempotente.
  */
 export async function POST(request: Request) {
   if (!mercadoPago.accessToken) return new Response("Mercado Pago no configurado", { status: 503 });
+  if (!mercadoPago.webhookSecret && isProduction) {
+    log.error("mercadopago.webhook_secret_missing");
+    return new Response("Webhook no configurado", { status: 503 });
+  }
 
   const url = new URL(request.url);
   const body = (await request.json().catch(() => ({}))) as { type?: string; action?: string; data?: { id?: string | number } };
   const type = body.type ?? url.searchParams.get("type") ?? url.searchParams.get("topic");
   const dataId = String(body.data?.id ?? url.searchParams.get("data.id") ?? url.searchParams.get("id") ?? "");
-  if (type !== "payment" || !dataId) return new Response("ignorado", { status: 200 });
+  if (type !== "payment" || !/^\d{1,20}$/.test(dataId)) return new Response("ignorado", { status: 200 });
 
   if (mercadoPago.webhookSecret) {
     const valid = verifyWebhookSignature({
@@ -27,36 +39,39 @@ export async function POST(request: Request) {
       dataId,
       secret: mercadoPago.webhookSecret,
     });
-    if (!valid) return new Response("firma inválida", { status: 401 });
+    if (!valid) {
+      await log.security("webhook.mercadopago.invalid_signature", { dataId });
+      return new Response("firma inválida", { status: 401 });
+    }
   }
 
-  // Nunca confiar en el cuerpo del webhook: se consulta el pago directamente a Mercado Pago.
   const payment = await getPayment(dataId);
-  if (!payment.external_reference) return new Response("sin referencia", { status: 200 });
-  const booking = await repo.getBookingById(payment.external_reference);
+  const bookingId = payment.external_reference ?? "";
+  if (!UUID_RE.test(bookingId)) return new Response("sin referencia", { status: 200 });
+  const booking = await repo.getBookingById(bookingId);
   if (!booking) return new Response("reserva no encontrada", { status: 200 });
 
-  const { alreadyProcessed } = await repo.upsertPayment({
-    bookingId: booking.id,
+  // Sólo cuentan pagos en pesos; cualquier otra moneda queda para revisión.
+  const status = payment.currency_id === "MXN" ? payment.status : `review_${payment.currency_id}_${payment.status}`;
+  const { booking: updated, changed } = await registerPayment(booking, {
     provider: "mercadopago",
     providerPaymentId: String(payment.id),
-    status: payment.status,
+    status,
     amount: payment.transaction_amount,
     raw: payment,
   });
-  if (alreadyProcessed) return new Response("ok", { status: 200 });
+  if (!changed) return new Response("ok", { status: 200 });
 
-  if (payment.status === "approved") {
-    const updated = await applyApprovedPayment(booking, payment.transaction_amount);
+  if (status === "approved") {
     const cabin = await repo.getCabinById(booking.cabinId);
     after(() =>
       notifyOwner(
-        `✅ Anticipo recibido ${updated.code}\n${cabin?.name ?? ""}\n${formatDateShort(updated.checkIn)} → ${formatDateShort(updated.checkOut)} · ${updated.guestsCount} pers.\n${updated.guestName} · +${updated.guestPhone}\nPagado ${formatMXN(updated.amountPaid)} de ${formatMXN(updated.total)}${updated.needsAttention ? "\n⚠️ REQUIERE ATENCIÓN: fechas ocupadas" : ""}`,
+        `✅ Pago recibido ${updated.code}\n${cabin?.name ?? ""}\n${formatDateShort(updated.checkIn)} → ${formatDateShort(updated.checkOut)} · ${updated.guestsCount} pers.\n${updated.guestName} · +${updated.guestPhone}\nPagado ${formatMXN(updated.amountPaid)} de ${formatMXN(updated.total)}${updated.needsAttention ? "\n⚠️ REQUIERE ATENCIÓN: revisa la reserva en el panel" : ""}`,
       ),
     );
-  } else if (payment.status === "pending" || payment.status === "in_process") {
+  } else if (status === "pending" || status === "in_process") {
     // OXXO / SPEI: el pago puede tardar; se extiende el apartado.
-    await extendHoldForPendingPayment(booking);
+    await extendHoldForPendingPayment(updated);
   }
 
   return new Response("ok", { status: 200 });

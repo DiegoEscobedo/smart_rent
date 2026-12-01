@@ -1,7 +1,7 @@
 import "server-only";
 import { serviceClient } from "../supabase/service";
 import type { BlockedDate, Booking, Cabin, SeasonalRate, WhatsAppSession } from "../types";
-import { UnavailableError, type CabinInput, type Repo } from "./repo";
+import { TooManyHoldsError, UnavailableError, type CabinInput, type Repo } from "./repo";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Row = Record<string, any>;
@@ -223,6 +223,7 @@ export const supabaseRepo: Repo = {
       p_hold_minutes: input.holdMinutes,
     });
     if (res.error?.message?.includes("UNAVAILABLE")) throw new UnavailableError();
+    if (res.error?.message?.includes("TOO_MANY_HOLDS")) throw new TooManyHoldsError();
     return toBooking(check(res) as Row);
   },
   async getBookingByCode(code) {
@@ -247,7 +248,6 @@ export const supabaseRepo: Repo = {
   async updateBooking(id, patch) {
     const row: Row = {};
     if (patch.status !== undefined) row.status = patch.status;
-    if (patch.amountPaid !== undefined) row.amount_paid = patch.amountPaid;
     if (patch.notes !== undefined) row.notes = patch.notes;
     if (patch.needsAttention !== undefined) row.needs_attention = patch.needsAttention;
     if (patch.holdExpiresAt !== undefined) row.hold_expires_at = patch.holdExpiresAt;
@@ -257,31 +257,34 @@ export const supabaseRepo: Repo = {
     return toBooking(check(res));
   },
 
-  async upsertPayment(p) {
-    const prev = check(
-      await serviceClient()
-        .from("payments")
-        .select("status")
-        .eq("provider", p.provider)
-        .eq("provider_payment_id", p.providerPaymentId)
-        .maybeSingle(),
-    );
-    check(
-      await serviceClient()
-        .from("payments")
-        .upsert(
-          {
-            booking_id: p.bookingId,
-            provider: p.provider,
-            provider_payment_id: p.providerPaymentId,
-            status: p.status,
-            amount: p.amount,
-            raw: p.raw,
-          },
-          { onConflict: "provider,provider_payment_id" },
-        ),
-    );
-    return { alreadyProcessed: prev?.status === p.status };
+  async recordPayment(p) {
+    const rows = check(
+      await serviceClient().rpc("record_payment", {
+        p_booking_id: p.bookingId,
+        p_provider: p.provider,
+        p_provider_payment_id: p.providerPaymentId,
+        p_status: p.status,
+        p_amount: p.amount,
+        p_raw: p.raw ?? {},
+      }),
+    ) as Row[];
+    const row = rows[0];
+    return { changed: Boolean(row?.changed), amountPaid: num(row?.amount_paid) };
+  },
+
+  async hitRateLimit(key, limit, windowSeconds) {
+    return Boolean(check(await serviceClient().rpc("hit_rate_limit", { p_key: key, p_limit: limit, p_window_seconds: windowSeconds })));
+  },
+  async audit(e) {
+    const res = await serviceClient()
+      .from("audit_log")
+      .insert({ actor: e.actor, action: e.action, target: e.target ?? null, ip_hash: e.ipHash ?? null, details: e.details ?? {} });
+    // La bitácora nunca debe tumbar la operación principal.
+    if (res.error) console.error(JSON.stringify({ level: "error", event: "audit.write_failed", message: res.error.message }));
+  },
+  async listAudit(limit = 100) {
+    const rows = check(await serviceClient().from("audit_log").select("*").order("at", { ascending: false }).limit(limit)) as Row[];
+    return rows.map((r) => ({ at: r.at, actor: r.actor, action: r.action, target: r.target, ipHash: r.ip_hash, details: r.details }));
   },
 
   async getWhatsAppSession(phone) {

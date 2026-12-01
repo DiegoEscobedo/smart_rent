@@ -1,14 +1,18 @@
 "use server";
 
 import { refresh, updateTag } from "next/cache";
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { z } from "zod";
-import { requireAdmin } from "@/lib/auth";
+import { DEMO_ADMIN_COOKIE, demoAdminOpen, requireAdmin } from "@/lib/auth";
+import { registerPayment } from "@/lib/bookings";
 import { CATALOG_TAG } from "@/lib/catalog";
-import { isDemoMode } from "@/lib/config";
+import { isDemoMode, isProduction, security } from "@/lib/config";
 import { repo, UnavailableError } from "@/lib/data";
 import type { CabinInput } from "@/lib/data/repo";
 import { isValidISODate } from "@/lib/dates";
+import { log } from "@/lib/log";
+import { clientIp, demoSessionToken, hashId, RATE_LIMITS, rateLimit, safeEqual } from "@/lib/security";
 import { sessionClient } from "@/lib/supabase/server";
 import type { BookingStatus } from "@/lib/types";
 
@@ -18,18 +22,51 @@ export type ActionState = { error?: string; ok?: string };
 // Sesión
 // ---------------------------------------------------------------------------
 
+const GENERIC_LOGIN_ERROR = "Correo o contraseña incorrectos.";
+
 export async function loginAction(_prev: ActionState, formData: FormData): Promise<ActionState> {
-  if (isDemoMode) redirect("/admin");
-  const email = String(formData.get("email") ?? "");
-  const password = String(formData.get("password") ?? "");
+  if (demoAdminOpen) redirect("/admin");
+
+  const email = String(formData.get("email") ?? "").trim().toLowerCase().slice(0, 200);
+  const password = String(formData.get("password") ?? "").slice(0, 200);
+  const ip = await clientIp();
+
+  // Límite por IP y por cuenta: el inicio de sesión pasa por nuestro servidor,
+  // así que Supabase sólo ve la IP del servidor y no puede frenar al atacante.
+  const allowed = (await rateLimit(RATE_LIMITS.loginPerIp, ip)) && (await rateLimit(RATE_LIMITS.loginPerAccount, email || "demo"));
+  if (!allowed) return { error: "Demasiados intentos. Espera 15 minutos e inténtalo de nuevo." };
+
+  if (isDemoMode) {
+    const expected = security.demoAdminPassword;
+    if (!expected || !safeEqual(password, expected)) {
+      await log.security("login.failed", { mode: "demo", ipHash: hashId(ip) });
+      return { error: expected ? "Contraseña incorrecta." : "El panel demo está cerrado. Define DEMO_ADMIN_PASSWORD para abrirlo." };
+    }
+    (await cookies()).set(DEMO_ADMIN_COOKIE, demoSessionToken(expected), {
+      httpOnly: true,
+      secure: isProduction,
+      sameSite: "lax",
+      path: "/",
+      maxAge: 8 * 60 * 60,
+    });
+    await log.admin("demo", "login", null, { ipHash: hashId(ip) });
+    redirect("/admin");
+  }
+
   const supabase = await sessionClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-  if (error) return { error: "Correo o contraseña incorrectos." };
+  const { data, error } = await supabase.auth.signInWithPassword({ email, password });
+  if (error || !data.user) {
+    await log.security("login.failed", { accountHash: hashId(email), ipHash: hashId(ip) });
+    return { error: GENERIC_LOGIN_ERROR };
+  }
+  await log.admin(data.user.id, "login", null, { ipHash: hashId(ip) });
   redirect("/admin");
 }
 
 export async function logoutAction() {
-  if (!isDemoMode) {
+  if (isDemoMode) {
+    (await cookies()).delete(DEMO_ADMIN_COOKIE);
+  } else {
     const supabase = await sessionClient();
     await supabase.auth.signOut();
   }
@@ -43,10 +80,11 @@ export async function logoutAction() {
 const STATUSES: BookingStatus[] = ["pending_payment", "confirmed", "cancelled", "completed"];
 
 export async function setBookingStatusAction(id: string, status: BookingStatus): Promise<ActionState> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   if (!STATUSES.includes(status)) return { error: "Estado inválido" };
   try {
-    await repo.updateBooking(id, { status, ...(status !== "pending_payment" ? { holdExpiresAt: null } : {}) });
+    const b = await repo.updateBooking(id, { status, ...(status !== "pending_payment" ? { holdExpiresAt: null } : {}) });
+    await log.admin(admin.id, "booking.status", b.code, { status });
   } catch (e) {
     if (e instanceof UnavailableError) return { error: "Esas fechas ya las tiene otra reserva activa." };
     throw e;
@@ -55,16 +93,21 @@ export async function setBookingStatusAction(id: string, status: BookingStatus):
   return { ok: "Reserva actualizada" };
 }
 
+/** Pago recibido por fuera (transferencia, efectivo). Si cubre el anticipo, confirma la reserva. */
 export async function registerPaymentAction(id: string, formData: FormData): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const amount = Number(formData.get("amount"));
-  if (!Number.isFinite(amount) || amount <= 0) return;
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1_000_000) return;
   const booking = await repo.getBookingById(id);
   if (!booking) return;
-  await repo.updateBooking(id, {
-    amountPaid: Math.round((booking.amountPaid + amount) * 100) / 100,
-    notes: `${booking.notes} [Pago manual registrado: $${amount}]`.trim(),
+  await registerPayment(booking, {
+    provider: "manual",
+    providerPaymentId: crypto.randomUUID(),
+    status: "approved",
+    amount: Math.round(amount * 100) / 100,
+    raw: { registeredBy: admin.id },
   });
+  await log.admin(admin.id, "payment.manual", booking.code, { amount });
   refresh();
 }
 
@@ -120,7 +163,7 @@ function parseCabin(formData: FormData): { data?: CabinInput; error?: string } {
 }
 
 export async function saveCabinAction(id: string | null, _prev: ActionState, formData: FormData): Promise<ActionState> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const { data, error } = parseCabin(formData);
   if (!data) return { error };
   let savedId = id;
@@ -130,13 +173,14 @@ export async function saveCabinAction(id: string | null, _prev: ActionState, for
   } catch (e) {
     return { error: e instanceof Error ? e.message : "No se pudo guardar" };
   }
+  await log.admin(admin.id, id ? "cabin.update" : "cabin.create", savedId, { slug: data.slug });
   updateTag(CATALOG_TAG);
   if (!id) redirect(`/admin/cabanas/${savedId}`);
   return { ok: "Cambios guardados" };
 }
 
 export async function addSeasonalRateAction(cabinId: string, formData: FormData): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const startDate = String(formData.get("startDate"));
   const endDate = String(formData.get("endDate"));
   const nightlyPrice = Number(formData.get("nightlyPrice"));
@@ -150,26 +194,30 @@ export async function addSeasonalRateAction(cabinId: string, formData: FormData)
     nightlyPrice,
     minNights: minNightsRaw ? Math.max(1, Number.parseInt(minNightsRaw, 10)) : null,
   });
+  await log.admin(admin.id, "rate.create", cabinId, { startDate, endDate, nightlyPrice });
   updateTag(CATALOG_TAG);
 }
 
 export async function deleteSeasonalRateAction(id: string): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await repo.deleteSeasonalRate(id);
+  await log.admin(admin.id, "rate.delete", id);
   updateTag(CATALOG_TAG);
 }
 
 export async function addBlockAction(cabinId: string, formData: FormData): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   const start = String(formData.get("start"));
   const end = String(formData.get("end"));
   if (!isValidISODate(start) || !isValidISODate(end) || end <= start) return;
-  await repo.createBlock({ cabinId, start, end, reason: String(formData.get("reason") ?? ""), source: "manual" });
+  await repo.createBlock({ cabinId, start, end, reason: String(formData.get("reason") ?? "").slice(0, 200), source: "manual" });
+  await log.admin(admin.id, "block.create", cabinId, { start, end });
   refresh();
 }
 
 export async function deleteBlockAction(id: string): Promise<void> {
-  await requireAdmin();
+  const admin = await requireAdmin();
   await repo.deleteBlock(id);
+  await log.admin(admin.id, "block.delete", id);
   refresh();
 }

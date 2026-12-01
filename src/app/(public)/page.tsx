@@ -6,6 +6,7 @@ import { WhatsAppIcon } from "@/components/site-chrome";
 import { getActiveCabins } from "@/lib/catalog";
 import { booking, site } from "@/lib/config";
 import { formatMXN, whatsappLink } from "@/lib/format";
+import { jsonForScript } from "@/lib/security";
 
 const BENEFITS = [
   { icon: "💸", title: "Sin comisiones", text: "Reserva directo con nosotros y paga lo justo: sin cargos de servicio de apps." },
@@ -210,7 +211,7 @@ export default function HomePage() {
         <script
           type="application/ld+json"
           dangerouslySetInnerHTML={{
-            __html: JSON.stringify({
+            __html: jsonForScript({
               "@context": "https://schema.org",
               "@type": "FAQPage",
               mainEntity: FAQ.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
@@ -264,7 +265,7 @@ async function FeaturedCabins() {
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
+          __html: jsonForScript({
             "@context": "https://schema.org",
             "@type": "LodgingBusiness",
             name: site.name,

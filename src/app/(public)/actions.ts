@@ -12,7 +12,9 @@ import { formatMXN, normalizeMxPhone } from "@/lib/format";
 import { createDepositCheckout } from "@/lib/payments/mercadopago";
 import type { QuoteResult } from "@/lib/pricing";
 import { notifyOwner } from "@/lib/whatsapp/client";
-import { applyApprovedPayment } from "@/lib/bookings";
+import { registerPayment } from "@/lib/bookings";
+import { log } from "@/lib/log";
+import { clientIp, hashId, RATE_LIMITS, rateLimit } from "@/lib/security";
 
 const isoDate = z.string().refine(isValidISODate, "Fecha inválida");
 
@@ -59,6 +61,10 @@ export async function createBookingAction(_prev: BookingFormState, formData: For
     return { error: Object.keys(fieldErrors).length ? undefined : "Revisa los datos de tu reserva.", fieldErrors };
   }
   const data = parsed.data;
+  const ip = await clientIp();
+  if (!(await rateLimit(RATE_LIMITS.bookingPerIp, ip))) {
+    return { error: "Has hecho demasiadas reservas seguidas. Intenta más tarde o escríbenos por WhatsApp." };
+  }
   const cabin = await getCabin(data.slug);
   if (!cabin) return { error: "Esta cabaña no está disponible." };
 
@@ -76,6 +82,7 @@ export async function createBookingAction(_prev: BookingFormState, formData: For
   if (!result.ok) return { error: result.message };
 
   const b = result.booking;
+  await log.business("booking.created", b.code, { cabin: cabin.slug, nights: b.nights, total: b.total, ipHash: hashId(ip) });
   if (!isMercadoPagoConfigured) {
     // Sin pasarela: el encargado da seguimiento manual al anticipo.
     after(() =>
@@ -102,7 +109,12 @@ export async function simulatePaymentAction(code: string) {
   if (!isDemoMode) throw new Error("No disponible");
   const booking = await repo.getBookingByCode(String(code).slice(0, 20));
   if (booking && booking.status === "pending_payment") {
-    await applyApprovedPayment(booking, booking.depositAmount);
+    await registerPayment(booking, {
+      provider: "demo",
+      providerPaymentId: `demo-${booking.id}`,
+      status: "approved",
+      amount: booking.depositAmount - booking.amountPaid,
+    });
   }
   redirect(`/reserva/${code}?pago=ok`);
 }

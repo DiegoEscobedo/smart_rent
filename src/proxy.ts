@@ -9,7 +9,16 @@ import { NextResponse, type NextRequest } from "next/server";
 export async function proxy(request: NextRequest) {
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  if (!url || !anonKey) return NextResponse.next(); // modo demo
+  const isLogin = request.nextUrl.pathname === "/admin/login";
+
+  if (!url || !anonKey) {
+    // Modo demo: abierto sólo en desarrollo local; en producción exige la
+    // cookie del login demo (se valida de verdad en requireAdmin()).
+    if (process.env.NODE_ENV === "production" && !isLogin && !request.cookies.has("sr_demo_admin")) {
+      return redirectToLogin(request);
+    }
+    return NextResponse.next();
+  }
 
   let response = NextResponse.next({ request });
   const supabase = createServerClient(url, anonKey, {
@@ -24,14 +33,15 @@ export async function proxy(request: NextRequest) {
   });
 
   const { data } = await supabase.auth.getClaims();
-  const isLogin = request.nextUrl.pathname === "/admin/login";
-  if (!data?.claims && !isLogin) {
-    const login = request.nextUrl.clone();
-    login.pathname = "/admin/login";
-    login.search = "";
-    return NextResponse.redirect(login);
-  }
+  if (!data?.claims && !isLogin) return redirectToLogin(request);
   return response;
+}
+
+function redirectToLogin(request: NextRequest) {
+  const login = request.nextUrl.clone();
+  login.pathname = "/admin/login";
+  login.search = "";
+  return NextResponse.redirect(login);
 }
 
 export const config = {

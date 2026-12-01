@@ -12,6 +12,7 @@ import { getCabin } from "@/lib/catalog";
 import { booking, site } from "@/lib/config";
 import { isValidISODate, todayInMexico } from "@/lib/dates";
 import { formatMXN, whatsappLink } from "@/lib/format";
+import { jsonForScript } from "@/lib/security";
 import type { Cabin } from "@/lib/types";
 
 export async function generateMetadata({ params }: PageProps<"/cabanas/[slug]">): Promise<Metadata> {
@@ -141,7 +142,7 @@ async function CabinDetail({ slug, searchParams }: { slug: string; searchParams:
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{
-          __html: JSON.stringify({
+          __html: jsonForScript({
             "@context": "https://schema.org",
             "@type": "VacationRental",
             name: cabin.name,

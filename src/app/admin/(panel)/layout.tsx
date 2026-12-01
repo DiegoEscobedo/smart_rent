@@ -12,6 +12,7 @@ const NAV = [
   { href: "/admin/reservas", label: "Reservas" },
   { href: "/admin/cabanas", label: "Cabañas" },
   { href: "/admin/whatsapp", label: "WhatsApp" },
+  { href: "/admin/bitacora", label: "Bitácora" },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {

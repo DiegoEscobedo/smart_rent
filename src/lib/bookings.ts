@@ -1,9 +1,10 @@
 import "server-only";
 import { booking as bookingConfig } from "./config";
 import { addDays, todayInMexico } from "./dates";
-import { repo, UnavailableError } from "./data";
+import { repo, TooManyHoldsError, UnavailableError } from "./data";
 import { quoteStay, type QuoteResult } from "./pricing";
 import type { Booking, Cabin, ISODate } from "./types";
+import { log } from "./log";
 
 /** Ventana de disponibilidad que se consulta para calendarios. */
 export const AVAILABILITY_WINDOW_DAYS = 365;
@@ -73,25 +74,67 @@ export async function createBooking(input: {
     if (e instanceof UnavailableError) {
       return { ok: false, message: "Lo sentimos, alguien acaba de apartar esas fechas. Elige otras por favor." };
     }
+    if (e instanceof TooManyHoldsError) {
+      return { ok: false, message: "Ya tienes apartados pendientes de pago. Complétalos o escríbenos por WhatsApp para ayudarte." };
+    }
     throw e;
   }
 }
 
+export type PaymentInput = {
+  provider: "mercadopago" | "manual" | "demo";
+  providerPaymentId: string;
+  status: string;
+  amount: number;
+  raw?: unknown;
+};
+
 /**
- * Registra un pago aprobado. Si la reserva había vencido y otra persona tomó
- * las fechas, se marca para revisión manual (reembolso o reubicación).
+ * Registra un pago de forma idempotente y atómica (ver `record_payment` en SQL):
+ * reintentos o webhooks en paralelo del mismo pago no se cuentan dos veces.
+ * Si el anticipo queda cubierto, confirma la reserva.
  */
-export async function applyApprovedPayment(booking: Booking, amount: number): Promise<Booking> {
-  const amountPaid = Math.round((booking.amountPaid + amount) * 100) / 100;
-  if (booking.status === "confirmed" || booking.status === "completed") {
-    return repo.updateBooking(booking.id, { amountPaid });
+export async function registerPayment(booking: Booking, payment: PaymentInput): Promise<{ booking: Booking; changed: boolean }> {
+  const { changed } = await repo.recordPayment({
+    bookingId: booking.id,
+    provider: payment.provider,
+    providerPaymentId: payment.providerPaymentId,
+    status: payment.status,
+    amount: payment.amount,
+    raw: payment.raw ?? {},
+  });
+  let current = (await repo.getBookingById(booking.id)) ?? booking;
+  if (!changed) return { booking: current, changed };
+
+  await log.business("payment.recorded", current.code, {
+    provider: payment.provider,
+    providerPaymentId: payment.providerPaymentId,
+    status: payment.status,
+    amount: payment.amount,
+    amountPaid: current.amountPaid,
+  });
+  if (payment.status === "approved") current = await confirmIfDepositCovered(current);
+  return { booking: current, changed };
+}
+
+/**
+ * Confirma la reserva sólo si lo pagado cubre el anticipo. Si la reserva había
+ * vencido y otra persona tomó las fechas, se marca para revisión manual.
+ */
+async function confirmIfDepositCovered(booking: Booking): Promise<Booking> {
+  if (booking.status === "confirmed" || booking.status === "completed") return booking;
+  if (booking.amountPaid + 0.005 < booking.depositAmount) {
+    return repo.updateBooking(booking.id, {
+      needsAttention: true,
+      notes: `${booking.notes} [Pago parcial: ${booking.amountPaid} de ${booking.depositAmount} de anticipo]`.trim(),
+    });
   }
   try {
-    return await repo.updateBooking(booking.id, { status: "confirmed", amountPaid, holdExpiresAt: null });
+    return await repo.updateBooking(booking.id, { status: "confirmed", holdExpiresAt: null });
   } catch (e) {
     if (!(e instanceof UnavailableError)) throw e;
+    await log.business("payment.dates_taken", booking.code, { amountPaid: booking.amountPaid });
     return repo.updateBooking(booking.id, {
-      amountPaid,
       needsAttention: true,
       notes: `${booking.notes} [Pago recibido pero las fechas ya estaban ocupadas: reubicar o reembolsar]`.trim(),
     });

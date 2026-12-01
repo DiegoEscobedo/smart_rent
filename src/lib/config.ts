@@ -59,12 +59,33 @@ export const isSupabaseConfigured = Boolean(
   supabaseConfig.url && supabaseConfig.anonKey && supabaseConfig.serviceRoleKey,
 );
 
+// Falla cerrado: una configuración a medias (p. ej. olvidar la service role key
+// en producción) no debe degradar en silencio al modo demo con datos en memoria.
+const supabaseVarsSet = [supabaseConfig.url, supabaseConfig.anonKey, supabaseConfig.serviceRoleKey].filter(Boolean).length;
+if (supabaseVarsSet > 0 && supabaseVarsSet < 3) {
+  throw new Error(
+    "Configuración incompleta de Supabase: define NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY y SUPABASE_SERVICE_ROLE_KEY (o ninguna para el modo demo).",
+  );
+}
+
 /**
  * Modo demo: sin Supabase la app usa datos de ejemplo en memoria (se pierden al
  * reiniciar) para poder probarla sin configurar nada. El sitio muestra un aviso
  * visible mientras esté activo.
  */
 export const isDemoMode = !isSupabaseConfigured;
+
+export const isProduction = process.env.NODE_ENV === "production";
+
+export const security = {
+  /**
+   * Contraseña del panel en modo demo cuando corre en producción (p. ej. una
+   * demo publicada en Vercel). Sin ella, el panel demo queda cerrado.
+   */
+  demoAdminPassword: env("DEMO_ADMIN_PASSWORD"),
+  /** Hosts extra (separados por coma) permitidos para optimizar fotos con next/image. */
+  imageHosts: env("IMAGE_HOSTS"),
+};
 
 export const isMercadoPagoConfigured = Boolean(mercadoPago.accessToken);
 export const isWhatsAppConfigured = Boolean(whatsapp.accessToken && whatsapp.phoneNumberId);

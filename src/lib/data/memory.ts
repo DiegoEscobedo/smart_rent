@@ -1,6 +1,6 @@
 import { rangesOverlap } from "../dates";
 import type { BlockedDate, Booking, Cabin, PaymentRecord, SeasonalRate, WhatsAppSession } from "../types";
-import { UnavailableError, type Repo } from "./repo";
+import { MAX_HOLDS_PER_PHONE, TooManyHoldsError, UnavailableError, type AuditEntry, type Repo } from "./repo";
 import { demoCabins, demoSeasonalRates } from "./seed";
 
 /**
@@ -13,6 +13,8 @@ type Store = {
   blocks: BlockedDate[];
   bookings: Booking[];
   payments: Map<string, PaymentRecord>;
+  rateLimits: Map<string, { windowStart: number; count: number }>;
+  audit: Array<AuditEntry & { at: string }>;
   sessions: Map<string, WhatsAppSession>;
   messages: Array<{ phone: string; direction: "in" | "out"; body: string; waMessageId?: string; at: string }>;
 };
@@ -26,6 +28,8 @@ function store(): Store {
     blocks: [],
     bookings: [],
     payments: new Map(),
+    rateLimits: new Map(),
+    audit: [],
     sessions: new Map(),
     messages: [],
   };
@@ -118,6 +122,11 @@ export const memoryRepo: Repo = {
         b.notes = `${b.notes} [apartado vencido]`.trim();
       }
     }
+    const activeHolds = s.bookings.filter(
+      (b) => b.guestPhone === input.guestPhone && b.status === "pending_payment" && b.holdExpiresAt && Date.parse(b.holdExpiresAt) > now,
+    ).length;
+    if (activeHolds >= MAX_HOLDS_PER_PHONE) throw new TooManyHoldsError();
+
     const stay = { start: input.checkIn, end: input.checkOut };
     const conflict =
       s.bookings.some((b) => b.cabinId === input.cabinId && isActiveBooking(b, now) && rangesOverlap(stay, { start: b.checkIn, end: b.checkOut })) ||
@@ -171,11 +180,38 @@ export const memoryRepo: Repo = {
     return clone(b);
   },
 
-  async upsertPayment(payment) {
+  async recordPayment(payment) {
+    const s = store();
+    const booking = s.bookings.find((b) => b.id === payment.bookingId);
+    if (!booking) throw new Error("BOOKING_NOT_FOUND");
     const key = `${payment.provider}:${payment.providerPaymentId}`;
-    const prev = store().payments.get(key);
-    store().payments.set(key, clone(payment));
-    return { alreadyProcessed: prev?.status === payment.status };
+    const prev = s.payments.get(key);
+    s.payments.set(key, clone(payment));
+    const amountPaid = [...s.payments.values()]
+      .filter((p) => p.bookingId === booking.id && p.status === "approved")
+      .reduce((sum, p) => sum + p.amount, 0);
+    booking.amountPaid = Math.round(amountPaid * 100) / 100;
+    return { changed: prev?.status !== payment.status, amountPaid: booking.amountPaid };
+  },
+
+  async hitRateLimit(key, limit, windowSeconds) {
+    const s = store();
+    const now = Date.now();
+    const cur = s.rateLimits.get(key);
+    if (!cur || cur.windowStart < now - windowSeconds * 1000) {
+      s.rateLimits.set(key, { windowStart: now, count: 1 });
+      return 1 <= limit;
+    }
+    cur.count += 1;
+    return cur.count <= limit;
+  },
+  async audit(entry) {
+    const s = store();
+    s.audit.push({ ...clone(entry), at: new Date().toISOString() });
+    if (s.audit.length > 1000) s.audit.splice(0, s.audit.length - 1000);
+  },
+  async listAudit(limit = 100) {
+    return clone(store().audit.slice(-limit).reverse());
   },
 
   async getWhatsAppSession(phone) {
